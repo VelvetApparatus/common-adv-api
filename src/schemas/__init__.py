@@ -56,6 +56,12 @@ class ImportRequest(BaseModel):
     )
 
 
+class ModelInfo(BaseModel):
+    name: ModelName
+    artifact: str
+    available: bool
+
+
 class ExperimentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -100,3 +106,15 @@ class Comparison(BaseModel):
     epsilon: float = Field(gt=0, allow_inf_nan=False)
     metric: Metric
     value: Rate
+
+
+class Prediction(BaseModel):
+    class_id: int
+    label: str
+    probability: Rate
+
+
+class ForwardOut(BaseModel):
+    model: ModelName
+    clean: Prediction
+    perturbed: Prediction | None = None
