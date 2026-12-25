@@ -1,9 +1,14 @@
-from fastapi import APIRouter, HTTPException
+import yaml
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from src.database import SessionDep
 from src.database.models import Experiment
-from src.schemas import Error, ExperimentOut, MeasurementOut, Method, Results
+from src.schemas import Error, ExperimentOut, ImportRequest, MeasurementOut, Method, Results
+from src.security import require_researcher
+from src.services.experiments import parse_run
+from src.services.storage import MissingArtifact, StorageDep, StorageError
 
 router = APIRouter(prefix="/experiments", tags=["Эксперименты"])
 
@@ -21,6 +26,36 @@ def catalog(session: SessionDep, method: Method | None = None) -> list[Experimen
     if method is not None:
         query = query.where(Experiment.method == method)
     return [ExperimentOut.model_validate(row) for row in session.scalars(query)]
+
+
+@router.post(
+    "/import",
+    status_code=201,
+    dependencies=[Depends(require_researcher)],
+    responses={code: {"model": Error} for code in (400, 401, 403, 404, 409, 503)},
+    summary="Импорт завершённого эксперимента",
+    response_model_exclude_none=True,
+)
+def import_run(request: ImportRequest, session: SessionDep, storage: StorageDep) -> ExperimentOut:
+    """JWT. Загрузить config.yaml и metrics.json по ключу каталога. Обучение не запускается."""
+    path = request.experiment_path
+    try:
+        run = parse_run(
+            path, storage.read(f"{path}/config.yaml"), storage.read(f"{path}/metrics.json")
+        )
+    except MissingArtifact as exc:
+        raise HTTPException(404, "Не найден config.yaml или metrics.json") from exc
+    except StorageError as exc:
+        raise HTTPException(503, "Не удалось прочитать артефакты") from exc
+    except (ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(400, "Некорректная конфигурация или несовместимые метрики") from exc
+    session.add(run)
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(409, "Имя или путь эксперимента уже зарегистрированы") from exc
+    return ExperimentOut.model_validate(run)
 
 
 @router.get(
@@ -47,3 +82,16 @@ def metrics(session: SessionDep, experiment_id: int) -> Results:
         delta_linf=run.delta_linf,
         models=[MeasurementOut.model_validate(row) for row in run.metrics],
     )
+
+
+@router.delete(
+    "/{experiment_id}",
+    status_code=204,
+    dependencies=[Depends(require_researcher)],
+    responses={code: {"model": Error} for code in (401, 403, 404)},
+    summary="Удалить запись из БД",
+)
+def delete_run(session: SessionDep, experiment_id: int) -> None:
+    """JWT. Удаляет запись и её метрики, не затрагивая файлы хранилища."""
+    session.delete(find_experiment(session, experiment_id))
+    session.commit()

@@ -46,6 +46,16 @@ class Parameters(BaseModel):
     target_class: int | None = None
 
 
+class ImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    experiment_path: str = Field(
+        max_length=400,
+        pattern=r"^experiments/([a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$",
+        examples=["experiments/pilot_5000/sga"],
+        description="Каталог запуска относительно префикса хранилища",
+    )
+
+
 class ExperimentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
