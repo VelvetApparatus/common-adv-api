@@ -1,0 +1,45 @@
+name: common-adv-service
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: research
+      POSTGRES_USER: researcher
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U researcher -d research"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://researcher:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/research
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      API_USERNAME: ${API_USERNAME:-researcher}
+      API_PASSWORD: ${API_PASSWORD:?Set API_PASSWORD in .env}
+      SEED_DEMO: ${SEED_DEMO:-true}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      MINIO_HOST: ${MINIO_HOST:-}
+      MINIO_BUCKET: ${MINIO_BUCKET:-model-weights}
+      MINIO_PREFIX: ${MINIO_PREFIX-common-adv}
+      MINIO_SECURE: ${MINIO_SECURE:-true}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-${MINIO_PUBLIC_KEY:-}}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-${MINIO_PRIVATE_KEY:-}}
+    volumes:
+      - ./artifacts:/app/artifacts:ro
+volumes:
+  pgdata:
